@@ -64,7 +64,11 @@ class TestFileSystemEventSourceLatency:
     def test_median_latency_under_50ms(self, tmp_path):
         # Measures detection latency for 20 sequential file creates.
         # Acceptance: median < 50 ms on Linux (inotify backend).
-        # Failure means watchdog polling fallback is active.
+        # Failure means the OS watcher is not dispatching promptly. NOT a polling
+        # fallback -- that was the original guess here and it is wrong: on
+        # watchdog 7.x Windows still resolves the native WindowsApiObserver
+        # (is_polling=False) and is simply timeout-bound, yielding a constant
+        # ~1000ms (the default Observer timeout). See the <7 pin in pyproject.
         write_times: list[float] = []
         detect_times: list[float] = []
 

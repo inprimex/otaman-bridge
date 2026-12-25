@@ -52,5 +52,19 @@ select = ["E", "F", "W", "I", "UP", "B"]
 
 [dependency-groups]
 dev = [
-    "watchdog>=6.0.0",
+    # Upper bound is a MEASURED constraint, not caution. watchdog 7.x regressed
+    # the Windows read_directory_changes emitter to be timeout-bound: with a
+    # bare Observer() (the 1s default timeout) every event waits a full tick.
+    # Same runner, same Python 3.11, same observer module, isolated envs:
+    #   Windows  6.0.0 -> 0ms median     7.1.1 -> 1000ms median
+    #   Linux    6.0.0 -> 0ms            7.1.1 -> 0ms
+    #   macOS    6.0.0 -> 12ms           7.1.1 -> 12ms
+    # Windows latency tracks the timeout linearly (1000/203/63ms at
+    # None/0.2/0.05), so an explicit small timeout only mitigates to ~63ms
+    # against 6.x's 0ms -- and would mask the regression in CI instead of
+    # surfacing it. Pinning keeps tests/test_fs_event_source.py as the guard.
+    # Also consistent with requires-python >=3.10: watchdog 7 needs >=3.11, so
+    # a 3.10 install already resolves 6.x and would otherwise differ from CI.
+    # Lift when upstream restores prompt Windows dispatch (then raise the floor).
+    "watchdog>=6.0.0,<7",
 ]
