@@ -21,6 +21,9 @@ on:
 permissions:
   actions: write
   contents: read
+  issues: write        # comment path on PRs rides the issues API — validated
+                       # inconclusively by allowlisted pilots; confirmed or
+                       # dropped at the first real external-account test
   pull-requests: write
   statuses: write
 
