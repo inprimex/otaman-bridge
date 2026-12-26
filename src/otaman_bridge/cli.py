@@ -23,6 +23,7 @@ import urllib.request
 from pathlib import Path
 
 from otaman_bridge import install as install_mod  # noqa: E402
+from otaman_bridge.cli_flags import refuse_unknown_flags  # noqa: E402
 
 # Ensure bridge/ and scripts/ are importable when run directly.
 from otaman_bridge.config import (  # noqa: E402
@@ -810,6 +811,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_uninstall.set_defaults(func=cmd_uninstall)
 
+    refuse_unknown_flags(parser, argv)  # dfs 4.9: name the flag, not the missing subcommand
     args = parser.parse_args(argv)
     return args.func(args)
 
