@@ -60,6 +60,8 @@ from otaman_core._resolve import (  # noqa: E402
     find_maestro_root,
 )
 
+from otaman_bridge.cli_flags import refuse_unknown_flags  # noqa: E402
+
 AFK_FILENAME = "afk"
 # "ssh-auto" kept for backwards-compat with files written before the
 # 2026-04 rename; "unattended" is the current name written by both the
@@ -618,6 +620,7 @@ def main(argv: list[str] | None = None) -> int:
     p_status = subs.add_parser("status", help="Show current AFK state")
     p_status.set_defaults(func=cmd_status)
 
+    refuse_unknown_flags(parser, argv)  # dfs 4.9: name the flag, not the missing subcommand
     args = parser.parse_args(argv)
     return args.func(args)
 

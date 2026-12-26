@@ -30,6 +30,8 @@ from otaman_core._resolve import (  # noqa: E402
     read_expected_account,
 )
 
+from otaman_bridge.cli_flags import refuse_unknown_flags  # noqa: E402
+
 
 def _derive_account(project_root: Path) -> str | None:
     env_account = active_routing_env()
@@ -185,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=_SEVERITIES,
         help="Severity level (default: approval = yellow, grabs attention)",
     )
+    refuse_unknown_flags(parser, argv)  # dfs 4.9: name the flag, not the missing positional
     args = parser.parse_args(argv)
 
     body = " ".join(args.message)
