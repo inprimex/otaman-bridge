@@ -26,21 +26,22 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sys
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 
 # legacy: find_maestro_root renamed find_otaman_root at otaman-core 1.0
-from otaman_core._resolve import (  # noqa: E402
-    active_routing_env,
-    find_maestro_root,
-    read_expected_account,
-)
+from otaman_core._resolve import find_maestro_root  # noqa: E402
 
 from otaman_bridge.afk import read_afk  # noqa: E402
+from otaman_bridge.notify_lookup import (  # noqa: E402
+    _current_agent,
+    _derive_account,
+    _post_payload,
+    _read_endpoint,
+    _session_project,
+)
 
 # Tunables — exposed at module level so tests can shrink them.
 MIN_DEBOUNCE_SECONDS = 60
@@ -162,80 +163,6 @@ def debounce_ok(state_path: Path, session_id: str, content_hash: str) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
-# Account / endpoint resolution (shared shape with bridge_approval.py)
-
-
-def _derive_account(project_root: Path) -> str | None:
-    env_account = active_routing_env()
-    if env_account:
-        return env_account
-    config_dir = os.environ.get("CLAUDE_CONFIG_DIR", "")
-    if config_dir:
-        base = os.path.basename(config_dir.rstrip("/\\"))
-        if base.startswith(".claude-"):
-            return base[len(".claude-") :]
-        if base in ("", ".claude"):
-            return "default"
-    marker_account = read_expected_account(project_root)
-    if marker_account:
-        return marker_account
-    return None
-
-
-def _endpoint_file(account: str) -> Path:
-    from otaman_bridge.daemon import endpoint_path  # noqa: PLC0415
-
-    return endpoint_path(account)  # respects OTAMAN_BRIDGE_DIR / MAESTRO_BRIDGE_DIR
-
-
-def _read_endpoint(account: str) -> tuple[int, str] | None:
-    path = _endpoint_file(account)
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        port = int(data.get("port") or 0)
-        token = str(data.get("token") or "")
-        if port > 0 and token:
-            return port, token
-    except (OSError, ValueError):
-        return None
-    return None
-
-
-def _session_project(project_root: Path) -> str:
-    platform_yaml = project_root / "platform.yaml"
-    if not platform_yaml.is_file():
-        return project_root.name
-    try:
-        text = platform_yaml.read_text(encoding="utf-8")
-    except OSError:
-        return project_root.name
-    for line in text.splitlines():
-        if line.startswith("project:"):
-            _, _, value = line.partition(":")
-            value = value.strip().strip("'").strip('"')
-            if value:
-                return value
-    return project_root.name
-
-
-def _current_agent(project_root: Path) -> str:
-    """Resolve the acting agent's display identity (team-mode B1).
-
-    The ``.agents/current-agent`` marker is retired (Roman's B1 amendment); this
-    delegates to the shared core resolver — cwd-ownership authoritative over
-    ``OTAMAN_AGENT``. Returns "" when unresolved. Degrades to "" if a lagging
-    pinned core lacks the resolver.
-    """
-    try:
-        from otaman_core.identity import resolve_agent_identity  # noqa: PLC0415
-    except ImportError:
-        return ""
-    return resolve_agent_identity(project_root=project_root) or ""
-
-
 def post_notify(
     *,
     port: int,
@@ -257,12 +184,7 @@ def post_notify(
         "source_agent": agent,
         "bus_message_id": session_id,
     }
-    url = f"http://127.0.0.1:{port}/notify"
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST")
-    req.add_header("Content-Type", "application/json")
-    req.add_header("Authorization", f"Bearer {token}")
-    urllib.request.urlopen(req, timeout=timeout).read()
+    _post_payload(port=port, token=token, payload=payload, timeout=timeout)
 
 
 def main() -> int:

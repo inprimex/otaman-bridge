@@ -326,7 +326,10 @@ def _make_handler(daemon: BridgeDaemon) -> type[BaseHTTPRequestHandler]:
                 if route == "/approval":
                     status, resp = daemon.handle_approval(body)
                 elif route == "/notify":
-                    status, resp = daemon.handle_notify(body)
+                    status, resp = daemon.handle_notify(
+                        body,
+                        await_delivery=self.headers.get("X-Otaman-Await-Delivery") == "1",
+                    )
                 elif route == "/reply":
                     status, resp = daemon.handle_reply(body)
                 elif route == "/shutdown":
