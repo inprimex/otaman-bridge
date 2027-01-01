@@ -221,17 +221,36 @@ class TestMessage:
         assert bridge.sent_infos == []
 
 
+def _age_state(root: Path, seconds: float) -> None:
+    """Move every remembered message into the past, instead of sleeping."""
+    state_file = root / ".otaman" / "wait-notify.state"
+    state = json.loads(state_file.read_text(encoding="utf-8"))
+    aged = {k: ts - seconds for k, ts in state.items()}
+    state_file.write_text(json.dumps(aged), encoding="utf-8")
+
+
 class TestOneMessage:
-    def test_one_per_session_prompt_and_kind(self, program, bridge):
+    def test_second_dialog_of_the_same_turn_gets_its_own_message(self, program, bridge):
+        """prompt_id names the user's turn, so it repeats across dialogs."""
+        _run(program, _permission(prompt="same-turn"))
+        _age_state(program, 6)
+        _run(program, _permission(prompt="same-turn"))
+        assert len(bridge.sent_infos) == 2
+
+    def test_guard_holds_back_an_immediate_repeat(self, program, bridge):
+        """A hook registered twice runs twice for one dialog, whatever the prompt_id."""
+        _run(program, _permission(prompt="p1"))
+        _run(program, _permission(prompt="p2"))
+        assert len(bridge.sent_infos) == 1
+
+    def test_guard_is_per_session_and_kind(self, program, bridge):
         for event in (
             _permission(),
-            _permission(),
-            _permission(prompt="p2"),
             _permission(session="s2"),
             _permission(kind="elicitation_dialog"),
         ):
             _run(program, event)
-        assert len(bridge.sent_infos) == 4
+        assert len(bridge.sent_infos) == 3
 
     def test_same_error_once_an_hour(self, program, bridge):
         _run(program, _failure_event(prompt="p1"))
@@ -240,11 +259,7 @@ class TestOneMessage:
         _run(program, _failure_event("server_error"))
         assert len(bridge.sent_infos) == 2
 
-        state_file = program / ".otaman" / "wait-notify.state"
-        state = json.loads(state_file.read_text(encoding="utf-8"))
-        state_file.write_text(
-            json.dumps({k: ts - 3601 for k, ts in state.items()}), encoding="utf-8"
-        )
+        _age_state(program, 3601)
         _run(program, _failure_event(prompt="p3"))
         assert len(bridge.sent_infos) == 3
 
@@ -273,7 +288,7 @@ class TestFailedDelivery:
         assert datetime.fromisoformat(record["failed_at"]).tzinfo
 
         _, transport = start_bridge()
-        _run(program, _permission())  # the same prompt: nothing had been delivered
+        _run(program, _permission())  # at once: nothing had been delivered
         assert len(transport.sent_infos) == 1
         assert _record(program) is None
 
@@ -337,9 +352,9 @@ class _SlowTransport(NullTransport):
 
 
 def test_unconfirmed_message_is_recorded_and_not_sent_again(program, start_bridge):
-    """It may still arrive, so the same prompt must not send a second one."""
+    """It may still arrive, so the same error must not be sent again."""
     _, transport = start_bridge(_SlowTransport(allowlist={"*"}))
-    _run(program, _permission())
+    _run(program, _failure_event())
     assert "HTTP 504" in _record(program)["reason"]
-    _run(program, _permission())
+    _run(program, _failure_event())
     assert len(transport.sent_infos) == 1

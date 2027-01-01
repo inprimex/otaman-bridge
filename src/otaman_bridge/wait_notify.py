@@ -10,8 +10,11 @@ events for account and service errors; everything else is ignored. A message
 is sent only with AFK on. It names the program, the agent and the kind of wait,
 and never carries the command, the question or any other text from the event.
 
-**One message** per ``session_id`` + ``prompt_id`` + kind of wait; the same
-error at most once an hour per session. State lives in
+**One message per dialog**: each ``Notification`` event is one dialog, so each
+sends. Only a repeat of the same kind in the same session within a few seconds
+is held back (a hook registered twice). ``prompt_id`` is not used: it names the
+user's turn, which can hold many dialogs. The same error is sent at most once
+an hour per session. State lives in
 ``<program>/.otaman/wait-notify.state`` behind a file lock, so sessions that
 run the helper at the same moment do not send twice.
 
@@ -66,8 +69,8 @@ ERROR_WAITS = {
 }
 
 # Tunables — exposed at module level so tests can shrink them.
-REPEAT_SECONDS = 60 * 60
-KEEP_SECONDS = 7 * 24 * 60 * 60
+DIALOG_GUARD_SECONDS = 5.0
+ERROR_REPEAT_SECONDS = 60 * 60
 HTTP_TIMEOUT_SECONDS = 4.0
 LOCK_TIMEOUT_SECONDS = 1.0
 
@@ -150,18 +153,15 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def claim(state_dir: Path, key: str, repeat_after: float | None) -> bool:
-    """Reserve the message for ``key``. False if it was already sent.
-
-    ``repeat_after=None`` means the key is sent once; otherwise it may be sent
-    again after that many seconds.
-    """
+def claim(state_dir: Path, key: str, repeat_after: float) -> bool:
+    """Reserve the message for ``key``. False if sent under ``repeat_after`` seconds ago."""
     path = state_dir / STATE_FILENAME
     with _locked(state_dir):
         now = time.time()
-        state = {k: ts for k, ts in _load_state(path).items() if now - ts < KEEP_SECONDS}
+        # Nothing older than the longest window can hold a message back.
+        state = {k: ts for k, ts in _load_state(path).items() if now - ts < ERROR_REPEAT_SECONDS}
         sent_at = state.get(key)
-        if sent_at is not None and (repeat_after is None or now - sent_at < repeat_after):
+        if sent_at is not None and now - sent_at < repeat_after:
             return False
         state[key] = now
         _write_json(path, state)
@@ -225,8 +225,8 @@ def _http_reason(error: urllib.error.HTTPError) -> str:
 def _send(project_root: Path, agent: str, waiting_for: str, is_error: bool) -> tuple[str, bool]:
     """Send the message. Return ``(failure_reason, may_retry)``; "" means delivered.
 
-    ``may_retry`` is False when the message may still arrive, so that a later
-    event of the same prompt does not send a second one.
+    ``may_retry`` is False when the message may still arrive, so that a repeat
+    of the same error does not send a second one.
     """
     account = _derive_account(project_root)
     if account is None:
@@ -281,11 +281,8 @@ def notify(event: dict) -> None:
 
     state_dir = project_root / ".otaman"
     session_id = str(event.get("session_id") or "unknown")
-    prompt_id = "" if is_error else str(event.get("prompt_id") or "")
-    key = json.dumps([session_id, prompt_id, kind])
-    # Without a prompt_id (errors; events before the first input) the same kind
-    # is held back for an hour instead of for good.
-    repeat_after = None if prompt_id else REPEAT_SECONDS
+    key = json.dumps([session_id, kind])
+    repeat_after = ERROR_REPEAT_SECONDS if is_error else DIALOG_GUARD_SECONDS
 
     claimed = False
     try:
