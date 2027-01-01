@@ -26,6 +26,7 @@ status` introspect a daemon it doesn't own the token for).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import os
@@ -66,6 +67,9 @@ _ACTION_TO_DECISION: dict[str, str] = {
 # amount + a 30s buffer so the hook doesn't time out mid-snooze. Exposed
 # as a module-level name so tests can monkeypatch it down to sub-second.
 SNOOZE_SECONDS = 15 * 60
+# How long /notify waits for the messenger when the caller asks for confirmation.
+# Below wait_notify.HTTP_TIMEOUT_SECONDS, so the caller gets the reason.
+NOTIFY_DELIVERY_WAIT_SECONDS = 3.0
 
 _log = logging.getLogger("maestro.bridge.daemon")  # legacy: logger renamed at otaman-core 1.0
 
@@ -791,14 +795,27 @@ class BridgeDaemon:
 
         return attach_response(self.ce_web_auth, auth_header, body)
 
-    def handle_notify(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def handle_notify(
+        self, body: dict[str, Any], *, await_delivery: bool = False
+    ) -> tuple[int, dict[str, Any]]:
         try:
             msg = InfoMessage.from_dict(body)
         except (TypeError, ValueError) as e:
             return 400, {"error": f"invalid InfoMessage: {e}"}
-        # Fire-and-forget: schedule but don't wait.
-        self._async.submit(self.transport.send_info(msg))
-        return 202, {"queued": True}
+        future = self._async.submit(self.transport.send_info(msg))
+        if not await_delivery:
+            # Fire-and-forget: schedule but don't wait.
+            return 202, {"queued": True}
+        # The caller records failed deliveries, so it needs the messenger's answer.
+        try:
+            future.result(timeout=NOTIFY_DELIVERY_WAIT_SECONDS)
+        except concurrent.futures.TimeoutError:
+            return 504, {"error": "messenger did not confirm delivery in time"}
+        except Exception as e:  # noqa: BLE001
+            # Class name only: messenger errors can carry request URLs.
+            _log.warning("notify: delivery failed: %s", type(e).__name__)
+            return 502, {"error": f"messenger send failed: {type(e).__name__}"}
+        return 200, {"delivered": True}
 
     def handle_reply(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         """Deliver a decision to a pending approval (internal route).
